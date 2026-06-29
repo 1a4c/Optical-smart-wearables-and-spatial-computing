@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>DSL 多感測器融合與空間運算模擬器</title>
+    <style>
+        body { background: #0c0f12; color: #00e5ff; font-family: 'Courier New', monospace; padding: 20px; }
+        .wrapper { display: flex; gap: 30px; max-width: 1000px; margin: 0 auto; }
+        .control-panel { flex: 1; background: #141923; border: 1px solid #00e5ff; padding: 20px; border-radius: 8px; box-shadow: 0 0 15px rgba(0,229,255,0.2); }
+        .display-panel { flex: 1; display: flex; flex-direction: column; align-items: center; }
+        canvas { background: #080a0f; border: 2px solid #1a2333; border-radius: 8px; }
+        h2 { color: #fff; border-bottom: 2px solid #00e5ff; padding-bottom: 8px; margin-top: 0; }
+        .status-box { background: #1a2233; padding: 10px; margin: 10px 0; border-left: 4px solid #ff0055; transition: all 0.2s; }
+        .active { border-left-color: #00ff66; color: #00ff66; box-shadow: inset 5px 0 10px rgba(0,255,102,0.1); }
+        .slider-group { margin: 20px 0; }
+        input[type=range] { width: 100%; }
+        .data-val { color: #ffff00; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <h1 style="text-align:center; color:#fff;">DSL 多感測器平行掃描與空間投影模擬器</h1>
+    <p style="text-align:center; color:#88a0c0;">模擬底層晶片在處理環境干擾（濕度）與能量同步時的空間幾何運算</p>
+
+    <div class="wrapper">
+        <div class="control-panel">
+            <h2>📊 第一段：紅光與能量平行掃描</h2>
+            <p>🔴 紅光脈衝訊號強度: <span id="val-red" class="data-val">0.00</span></p>
+            <div id="status-scan" class="status-box">⚡ Parallel Scanning: STANDBY</div>
+            <p>🔋 恢復插槽電量同步: <span id="val-energy" class="data-val">0.00</span> mA</p>
+            
+            <h2>👓 第二段：雙光學幾何投影</h2>
+            <div class="slider-group">
+                <label>💧 環境濕度感測器 (Humidity): <span id="lbl-humidity" class="data-val">65</span> %</label>
+                <input type="range" id="slider-humidity" min="10" max="100" value="65">
+            </div>
+            <p>📐 三重積分校正係數 (Lens Scale): <span id="val-scale" class="data-val">0.00</span></p>
+            <hr style="border-color:#1a2333;">
+            <p>🟢 綠點：手勢原始快取座標 (Raw Cache)</p>
+            <p>🔵 藍圈：光學濕度補償後的螢幕投影 (Projected)</p>
+        </div>
+
+        <div class="display-panel">
+            <canvas id="spatialCanvas" width="400" height="400"></canvas>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 核心系統引擎 (原本的 AdvancedDslSimulator 邏輯)
+        // ==========================================
+        class EnergyScanSystem {
+            constructor() {
+                this.emvContainerStable = true;
+            }
+
+            getRedFeaturePeak() {
+                const time = Date.now() / 300;
+                const baseWave = Math.sin(time) * Math.cos(time * 0.5);
+                const isPeak = baseWave > 0.4; 
+                return { value: baseWave, isTick: isPeak };
+            }
+
+            executeParallelScan(redFeature) {
+                const surplusEnergy = 50 + Math.sin(Date.now() / 2000) * 10;
+                return {
+                    scanActive: redFeature.isTick,
+                    alignedSocketId: "SOCKET_OCTO_0x7F",
+                    synchronizedEnergy: redFeature.isTick ? surplusEnergy : 0
+                };
+            }
+        }
+
+        class SpatialOpticalSystem {
+            constructor() {
+                this.humidity = 65.0; 
+            }
+
+            getHumidityScale() {
+                const base = this.humidity / 100;
+                const tripleIntegralEffect = Math.pow(base, 3) - Math.pow(base, 2) + base;
+                return parseFloat(tripleIntegralEffect.toFixed(4));
+            }
+
+            getProjectedCoordinates(humidityScale) {
+                const time = Date.now() / 1000;
+                let rawX = 200 + Math.cos(time) * 80;
+                let rawY = 200 + Math.sin(time * 1.5) * 40;
+
+                // 濕度補償係數會微調投影的縮放比例
+                const correctedX = 200 + (rawX - 200) * (1 / (humidityScale * 1.2));
+                const correctedY = 200 + (rawY - 200) * (1 / (humidityScale * 1.2));
+
+                return { rawX, rawY, correctedX, correctedY };
+            }
+        }
+
+        class AdvancedDslSimulator {
+            constructor() {
+                this.energySystem = new EnergyScanSystem();
+                this.spatialSystem = new SpatialOpticalSystem();
+            }
+
+            update() {
+                const redFeature = this.energySystem.getRedFeaturePeak();
+                const scanResult = this.energySystem.executeParallelScan(redFeature);
+                const humidityScale = this.spatialSystem.getHumidityScale();
+                const coords = this.spatialSystem.getProjectedCoordinates(humidityScale);
+
+                return {
+                    redValue: redFeature.value,
+                    isTick: redFeature.isTick,
+                    scanActive: scanResult.scanActive,
+                    energySync: scanResult.synchronizedEnergy,
+                    humidityScale: humidityScale,
+                    coords: coords
+                };
+            }
+        }
+
+        // ==========================================
+        // 前端網頁控制與網頁渲染初始化
+        // ==========================================
+        const simulator = new AdvancedDslSimulator();
+        
+        const sliderHumidity = document.getElementById('slider-humidity');
+        const lblHumidity = document.getElementById('lbl-humidity');
+        const valRed = document.getElementById('val-red');
+        const statusScan = document.getElementById('status-scan');
+        const valEnergy = document.getElementById('val-energy');
+        const valScale = document.getElementById('val-scale');
+        const canvas = document.getElementById('spatialCanvas');
+        const ctx = canvas.getContext('2d');
+
+        sliderHumidity.addEventListener('input', (e) => {
+            const val = e.target.value;
+            lblHumidity.innerText = val;
+            simulator.spatialSystem.humidity = parseFloat(val);
+        });
+
+        function render(data) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 1. 繪製統一圓盤辨識域 (Uni-disc)
+            ctx.strokeStyle = '#1a2333';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(200, 200, 150, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // 2. 繪製雙光學對焦中心域 (Bi-optic Focused)
+            ctx.strokeStyle = data.scanActive ? 'rgba(0, 255, 102, 0.3)' : 'rgba(0, 229, 255, 0.15)';
+            ctx.beginPath();
+            ctx.arc(200, 200, 150 * (1 / data.humidityScale), 0, Math.PI * 2);
+            ctx.stroke();
+
+            // 3. 繪製手勢原始快取軌跡 (綠色小點)
+            ctx.fillStyle = '#00ff66';
+            ctx.beginPath();
+            ctx.arc(data.coords.rawX, data.coords.rawY, 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 4. 繪製經過三重積分投影校正後的手勢位置 (藍色圓圈)
+            ctx.strokeStyle = '#00e5ff';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(data.coords.correctedX, data.coords.correctedY, 8, 0, Math.PI * 2);
+            ctx.stroke();
+            
+            // 連接線（顯示補償向量）
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(data.coords.rawX, data.coords.rawY);
+            ctx.lineTo(data.coords.correctedX, data.coords.correctedY);
+            ctx.stroke();
+        }
+
+        function animationLoop() {
+            const data = simulator.update();
+
+            // 更新左側面板文字
+            valRed.innerText = data.redValue.toFixed(3);
+            valScale.innerText = data.humidityScale;
+            
+            if (data.scanActive) {
+                statusScan.innerText = "⚡ Parallel Scanning: ACTIVE (TICK)";
+                statusScan.className = "status-box active";
+                valEnergy.innerText = data.energySync.toFixed(2);
+            } else {
+                statusScan.innerText = "⚡ Parallel Scanning: STANDBY";
+                statusScan.className = "status-box";
+                valEnergy.innerText = "0.00";
+            }
+
+            // 渲染畫布
+            render(data);
+
+            requestAnimationFrame(animationLoop);
+        }
+
+        // 啟動迴圈
+        animationLoop();
+    </script>
+</body>
+</html>
